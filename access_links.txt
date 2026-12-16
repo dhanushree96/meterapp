@@ -1,0 +1,25 @@
+SQL commands to view:
+
+SELECT * FROM meter_records;
+SELECT * FROM services;
+
+To add new user credentials: INSERT INTO users (username, password) VALUES ('new_user', 'your_password'); 
+
+
+
+Tabs 
+
+login portal: http://localhost/meterapp/index.php
+
+New Commission Selection Tab: http://localhost/meterapp/index.php
+
+Meter Database Report View: http://localhost/meterapp/meter_database.php?service_id=1&month=October&year=2026)
+
+
+
+
+Back end
+ 
+Admin Backend Entry Panel: http://localhost/meterapp/admin.php
+
+phpMyAdmin GUI Panel: http://localhost/phpmyadmin/ (To browse your SQL tables and data visually)
