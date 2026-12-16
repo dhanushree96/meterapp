@@ -40,7 +40,6 @@ $legends = [
 
 // Parts the professor asked to keep exactly as in the Natesan report (not editable)
 $FIXED = [
-    'cl' => '1x250KW', 'ctr' => '15/5A', 'ptr' => '11000/110V', 'mf' => '300',
     'released_make' => 'L&T (Party)', 'released_serial' => '22000079', 'released_class' => '0.2s, DLMS',
     'released_ctr' => '-/5A', 'released_ptr' => '-/110V/√3', 'nature_of_defect' => 'INTERMITENT METER DISPLAY.',
     'meter_make' => 'Schneider (Party)', 'main_meter_sno' => '26003644', 'meter_class' => '0.2s', 'meter_type' => 'DLMS',
@@ -99,6 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'lr_no' => val('lr_no'), 'from_block' => val('from_block'), 'to_address' => val('to_address'),
                 'subject_text' => val('subject_text'), 'ref_text' => val('ref_text'),
                 'body_text' => val('body_text'), 'end_block' => val('end_block'),
+                'cl' => val('cl'), 'ctr' => val('ctr'), 'ptr' => val('ptr'), 'mf' => val('mf'),
             ], $FIXED);
 
             $rel = ['service_id' => $sid];
@@ -147,12 +147,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         td input { border: 1px solid #ccc; text-align: right; margin: 0; }
         .btn { margin-top: 20px; width: 100%; padding: 12px; background: #28a745; color: #fff; border: none; border-radius: 4px; font-size: 16px; font-weight: bold; cursor: pointer; }
         .err { background: #f8d7da; color: #721c24; padding: 10px 14px; border-radius: 4px; margin-bottom: 12px; font-size: 13px; }
-        a.back { font-size: 13px; }
+        a.back { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin-bottom: 12px; background: #f6f6f6; color: #333; border: 1px solid #bbb; border-radius: 6px; text-decoration: none; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+        a.back:hover { background: #e9ecef; border-color: #888; color: #000; }
     </style>
 </head>
 <body>
 <div class="card">
-    <a class="back" href="index.php?tab=new_commission">&larr; Back to New Commissioned</a>
+    <a class="back" href="index.php?tab=new_commission" title="Back" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg></a>
     <h2>Add New Report</h2>
 
     <?php foreach ($errors as $er): ?><div class="err"><?php echo $er; /* already escaped / contains our own link */ ?></div><?php endforeach; ?>
@@ -187,13 +188,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <label>Ref</label>
         <textarea name="ref_text" style="min-height:110px;" required><?php echo e(val('ref_text')); ?></textarea>
 
+        <div class="grid4">
+            <div><label>CL</label><input type="text" name="cl" value="<?php echo e(val('cl')); ?>"></div>
+            <div><label>CTR</label><input type="text" name="ctr" value="<?php echo e(val('ctr')); ?>"></div>
+            <div><label>PTR</label><input type="text" name="ptr" value="<?php echo e(val('ptr')); ?>"></div>
+            <div><label>MF</label><input type="text" name="mf" value="<?php echo e(val('mf')); ?>"></div>
+        </div>
+
         <div class="fixed">
             <span class="tag">FIXED (same as the Natesan report, not editable)</span>
-            <div class="params" style="margin:6px 0;">
-                <span>CL: <?php echo e($FIXED['cl']); ?></span><span>CTR: <?php echo e($FIXED['ctr']); ?></span>
-                <span>PTR: <?php echo e($FIXED['ptr']); ?></span><span>MF: <?php echo e($FIXED['mf']); ?></span>
-            </div>
-            <div class="grid2">
+            <div class="grid2" style="margin-top:6px;">
                 <div><strong>DETAILS OF DEFECTIVE METER:</strong><br>
                     Make: <?php echo e($FIXED['released_make']); ?><br>SL.No.: <?php echo e($FIXED['released_serial']); ?><br>
                     Accuracy Class: <?php echo e($FIXED['released_class']); ?><br>CTR : <?php echo e($FIXED['released_ctr']); ?><br>
