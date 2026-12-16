@@ -1,101 +1,212 @@
 # Meter Reports Portal (TNPDCL / TNGECL)
 
-Web app that stores official meter test and commissioning reports and shows them in the
-official letter format (print-ready, "Download Official PDF" uses the browser's print dialog).
+A server-rendered PHP and MySQL/MariaDB web application for storing, searching, creating, and printing official electricity meter commissioning, defective-meter replacement, and meter-change calculation reports in standardized TNGECL / TNPDCL formats.
 
-Stack: HTML, CSS, PHP (mysqli), MySQL/MariaDB on local XAMPP. Database name: `meter_db`.
+It replaces manual word-processor formatting of complex 36-register energy meter tables, multi-party letter headers, bulk-feeder attachments, and Time-of-Day (C1–C5) calculation sheets with a structured database-backed workflow and print-ready official report views (`window.print()`).
 
-> **READ FIRST: which files are the latest?**
-> The PHP files in this package are the versions last prepared during development.
-> If the live copy in `C:\xampp\htdocs\meterapp\` differs (for example the 7-part new commission
-> form and the defective-meter entry form shown in `screenshots/`), the live copy is newer.
-> Always check against the live folder, and import the live database export
-> (`meter_db_export.sql`, exported from phpMyAdmin) instead of re-running the scripts in `sql/`.
+---
 
-## Run it locally
-1. Install XAMPP, start **Apache** and **MySQL**.
-2. Copy this `meterapp` folder to `C:\xampp\htdocs\meterapp`.
-3. In phpMyAdmin (`http://localhost/phpmyadmin/`) create database `meter_db` and import
-   `meter_db_export.sql` (full export of the live database).
-4. Add a login user (SQL tab):
-   `INSERT INTO users (username, password) VALUES ('new_user', 'your_password');`
-5. Open `http://localhost/meterapp/login.php`.
+## System Architecture
 
-## Files
-| File | Purpose |
-|---|---|
-| `db.php` | MySQL connection (host localhost, user root, empty password, DB `meter_db`) |
-| `login.php`, `logout.php` | Session login / logout (`$_SESSION['user_id']`, `$_SESSION['username']`) |
-| `index.php` | Home page with the 5 category tabs and Year / Month / Service Number / Service Name filters. The New Commissioned tab lets the user type a new service number and name |
-| `new_report.php` | Entry form for a new report (Natesan layout: From, To, Lr No, Sub, Ref, readings table, closing lines) |
-| `meter_database.php?service_id=N` | Renders one official report. The layout is chosen from `meter_records.report_type` |
-| `admin.php` | Older back-end entry panel (see known issues) |
-| `access_links.txt` | Useful URLs and SQL snippets |
-| `signatures/` | Scanned signature PNGs used on some reports (`meter_records.sign_image`) |
-| `sql/` | Scripts used while building the data (see below) |
-| `screenshots/` | Screen walkthrough images |
+The application follows a classic monolithic LAMP/XAMPP architecture where PHP scripts handle session authentication, server-side HTML rendering, and `mysqli` prepared-statement queries against a single `meter_db` database.
 
-## Tabs (meter_records.category)
-| Key | Tab |
-|---|---|
-| `new_commission` | New Commissioned |
-| `defective_replacement` | Defective Meter Replacement |
-| `metering_set_change` | Metering Set Change (no reports yet) |
-| `meter_calibration` | Meter Calibration (no reports yet) |
-| `meter_change` | Meter Change |
+```mermaid
+flowchart TD
+    Client["Browser Client<br/>(HTML5 / CSS3 / Print CSS / Vanilla JS)"]
 
-## Report layouts (meter_records.report_type)
-`category` decides the tab. `report_type` decides the layout drawn by `meter_database.php`. Do not
-put tab labels in `report_type`.
+    subgraph Auth["Authentication & Routing"]
+        Login["login.php<br/>(Session Auth)"]
+        Logout["logout.php<br/>(Session Destroy)"]
+        Index["index.php<br/>(5-Tab Filter & Service Lookup)"]
+    end
 
-| report_type | Layout |
-|---|---|
-| `COMMISSIONING`, `COMMISSIONING_BULK_MF_CHANGE` | Letter + plant-end meter details and readings + bulk-feeder section (Oceanic Media, Eclouds Eyarthi) |
-| `DEFECTIVE_METER_REPLACEMENT` | Defective meter replacement letter (Natesan Synchrocones) |
-| `NEW_ENTRY` | Natesan-style layout for reports entered through `new_report.php`; ending text comes from `end_block` |
-| `METER_CHANGE_CALC` | Calculation sheet, no letter (Ramco Cements, two services) |
+    subgraph Workflows["Entry & Report Modules"]
+        NewReport["new_report.php<br/>(Transactional New Entry Form)"]
+        Admin["admin.php<br/>(Backend Service & Record Upsert)"]
+        Viewer["meter_database.php<br/>(Layout Dispatcher & PDF Print View)"]
+    end
 
-## Database tables
-- `services` (id, service_number, service_name, month, year)
-- `meter_records` (one row per report, linked by `service_id`): letter fields (`lr_no`, `letter_date`,
-  `from_block`, `to_address`, `subject_text`, `ref_text`, `body_text`, `footer_note`, `copy_to`,
-  `end_block`), parameters (`cl`, `ctr`, `ptr`, `mf`), meter details, the 36 reading columns
-  (`kwh_imp_main`, `kwh_imp_chk`, ... `kvah_exp_chk`), `report_type`, `category`, `sign_image`
-- `bulk_meter_records` (bulk-feeder section of commissioning reports)
-- `released_meter_readings` (final readings of the released meter, defective-meter reports)
-- `meter_change_calcs` (Ramco Initial / Final / Diff / Total Units rows and combined summary)
-- `users` (login)
+    subgraph Data["Database & Assets"]
+        DB["db.php<br/>(mysqli / utf8mb4 Connection)"]
+        MySQL[("MySQL / MariaDB: meter_db<br/>users, services, meter_records,<br/>bulk_meter_records,<br/>released_meter_readings,<br/>meter_change_calcs")]
+        Assets["signatures/*.png<br/>(Scanned Signatures)"]
+    end
 
-Missing values are stored as NULL and shown as a dash. Never store 0 for a value that is not in the source.
+    Client --> Login
+    Client --> Logout
+    Login -->|Authenticated Session| Index
+    Index -->|Select Existing Report| Viewer
+    Index -->|Create New Service Report| NewReport
+    Client -->|Direct Admin Access| Admin
+    NewReport -->|Redirect with service_id| Viewer
+    Viewer -->|Loads Signature Images| Assets
 
-## sql/ scripts (history, in the order they were run)
-1. `meter_db_full_inserts.sql` : added columns and tables, inserted the 4 source reports (run once only)
-2. `cleanup_old_duplicates.sql` : removed older duplicate rows
-3. `category_tabs.sql` : added `category` and filled it from `report_type`
-4. `signature_images.sql` : added `sign_image` and linked the 3 signature files
-5. `new_entry_support.sql` : added `end_block` for `new_report.php`
+    Login --> DB
+    Index --> DB
+    NewReport --> DB
+    Admin --> DB
+    Viewer --> DB
+    DB --> MySQL
+```
 
-If you import the live export, these have already been applied. Do not run them again.
+### Report Layout Dispatching
+`index.php` filters records by `meter_records.category` (which determines the UI tab), while `meter_database.php?service_id=<id>` renders the document structure from `meter_records.report_type`:
 
-## Known issues / suggested work
-- **Security (important before any real deployment):** `admin.php` and parts of `login.php` build SQL from
-  user input (SQL injection risk); `login.php` accepts plain-text passwords; `db.php` uses root with no password.
-  Use prepared statements (as in `index.php` and `new_report.php`), hash passwords with `password_hash`,
-  and create a limited MySQL user.
-- `admin.php` is outdated: it does not set `report_type` / `category` and does not know the newer columns.
-- `new_report.php` copies fixed meter details from the Natesan report (defective meter L&T 22000079, new meter
-  Schneider 26003644, metering set ASCOTT 115257, CL 1x250KW, CTR 15/5A, PTR 11000/110V, MF 300). Make these editable if needed.
-- Empty tabs: Metering Set Change and Meter Calibration have no source reports yet.
-- Dates in `letter_date` / `sign_date` are stored as text in dd.mm.yyyy.
+| `meter_records.category` (Tab) | `meter_records.report_type` (Layout) | Data Tables Used |
+|---|---|---|
+| `new_commission` | `COMMISSIONING`, `COMMISSIONING_BULK_MF_CHANGE` | `services`, `meter_records`, `bulk_meter_records` |
+| `new_commission` | `NEW_ENTRY` | `services`, `meter_records`, `released_meter_readings` |
+| `defective_replacement` | `DEFECTIVE_METER_REPLACEMENT` | `services`, `meter_records`, `released_meter_readings` |
+| `meter_change` | `METER_CHANGE_CALC` | `services`, `meter_records`, `meter_change_calcs` |
+| `metering_set_change` | — *(No reports added yet)* | `services`, `meter_records` |
+| `meter_calibration` | — *(No reports added yet)* | `services`, `meter_records` |
 
-## Source-data notes (verified against the original PDFs)
-- Spelling mistakes in the originals are kept on purpose ("Enginner", "INTERMITENT", "Chennaip", "Vadasiruvallur"
-  vs "Vadasiruvalur"). Do not "correct" them if reports must match the originals.
-- Unverified readings from blurry scans: Oceanic "From" prefix (stored as "Er."), Eclouds main meter serial
-  (stored as TOA01667, the scan may read T0A01667). Check against the paper originals.
-- Eclouds is filed under New Commissioned. It also changes the bulk metering set (3098 to 4321), so it could also
-  belong under Metering Set Change.
+---
 
-## Data confidentiality
-The database contains real service numbers, company names and meter readings from official reports.
-Share the export only with people authorised to see it, and use dummy data for demos and screenshots.
+## Key Features
+
+- **Session-Based Authentication (`login.php`, `logout.php`)**
+  - Authenticates users via prepared statements against `users`.
+  - Supports both `password_verify()` bcrypt hashes and legacy plain-text passwords.
+  - Protects `index.php`, `new_report.php`, `meter_database.php`, and `admin.php` via `$_SESSION['user_id']`.
+- **5-Tab Report Browser & Smart Filtering (`index.php`)**
+  - Organizes reports into **New Commissioned**, **Defective Meter Replacement**, **Metering Set Change**, **Meter Calibration**, and **Meter Change**.
+  - On **New Commissioned**, populates a rolling 5-year dropdown (current year down to 4 years prior), all 12 months, and `<datalist>` inputs so users can select an existing service or type a new service number and name to create a report.
+  - On archive tabs, dynamically filters Year, Month, Service Number, and Service Name from saved records and displays an empty-state banner when no reports exist.
+- **Multi-Format Official Report Renderer & PDF Export (`meter_database.php`)**
+  - Renders official TNGECL letters (`COMMISSIONING`, `COMMISSIONING_BULK_MF_CHANGE`, `DEFECTIVE_METER_REPLACEMENT`, `NEW_ENTRY`) as well as multi-block C1–C5 unit calculation sheets (`METER_CHANGE_CALC`).
+  - Displays 36 import/export register columns (kWh, Rates A–E, kVArh Lag/Lead, kVAh across Main and Check meters), optional bulk-feeder attachments, and scanned signature PNGs (`signatures/*.png`) or `Sd/-` blocks.
+  - Formats missing (`NULL` or empty) readings as an em-dash (`—`) rather than substituting `0.00`.
+  - Includes `@media print` styling and a **Download Official PDF** button (`window.print()`).
+- **Transactional New Report Entry Form (`new_report.php`)**
+  - Pre-fills service details passed from `index.php` and performs duplicate checks on `(service_number, month, year)`.
+  - Includes manually editable **CL**, **CTR**, **PTR**, and **MF** fields alongside standard Natesan-style defective/new meter and metering-set specifications.
+  - Automatically syncs the typed Service Number into the readings paragraph via JavaScript.
+  - Inserts into `services`, `meter_records`, and `released_meter_readings` inside a MySQL transaction (`begin_transaction()` / `commit()`) and redirects straight to the generated report.
+- **Backend Data Entry Panel (`admin.php`)**
+  - Provides a direct form to add rows to `services` and insert or update `meter_records` (category tab, mapped `report_type`, reading date, CL/CTR/PTR/MF, meter/modem info, and all 36 main/check reading values) using prepared statements.
+
+---
+
+## Tech Stack
+
+- **Backend:** PHP 8.2 (`mysqli` extension with `utf8mb4` encoding, native PHP sessions)
+- **Database:** MariaDB 10.4 / MySQL (`meter_db`, InnoDB engine, `utf8mb4`)
+- **Frontend:** HTML5, CSS3 (embedded stylesheets + `@media print`), Vanilla JavaScript
+- **Web Server / Local Tooling:** XAMPP (Apache 2.4 + MariaDB + phpMyAdmin)
+
+---
+
+## Project Structure
+
+```text
+meterapp/
+├── README.md                  # Project documentation
+├── access_links.txt           # Quick reference URLs and SQL snippets
+├── db.php                     # Shared mysqli connection (localhost, root, meter_db, utf8mb4)
+├── login.php                  # User login form and session initialization
+├── logout.php                 # Session cleanup and redirect to login
+├── index.php                  # 5-tab report portal with filters and new-report routing
+├── new_report.php             # Transactional entry form for new reports (NEW_ENTRY)
+├── meter_database.php         # Official report renderer and print-to-PDF view
+├── admin.php                  # Backend data entry panel for services and meter_records
+├── signatures/                # Scanned signature PNGs linked by meter_records.sign_image
+│   ├── eclouds.png
+│   ├── natesan.png
+│   └── oceanic.png
+├── sql/                       # Database schema, full export, and incremental migration scripts
+│   ├── init_schema.sql        # Base table definitions (users, services, meter_records)
+│   ├── meter_db_export.sql    # Full phpMyAdmin SQL dump of meter_db (tables + data)
+│   ├── meter_db_full_inserts.sql # Adds auxiliary tables/columns and inserts 4 source reports
+│   ├── category_tabs.sql      # Adds and populates meter_records.category
+│   ├── signature_images.sql   # Adds and populates meter_records.sign_image
+│   ├── new_entry_support.sql  # Adds meter_records.end_block for new_report.php
+│   └── cleanup_old_duplicates.sql # Utility script to deduplicate older service rows
+└── screenshots/               # UI walkthrough screenshots (01 through 15)
+```
+
+---
+
+## Getting Started (Installation & Setup)
+
+### Prerequisites
+- **XAMPP** (Apache + MySQL/MariaDB + PHP 8.x + phpMyAdmin), or PHP 8.x + MySQL/MariaDB installed locally.
+
+### Configuration
+Database settings are defined directly in `db.php` (no `.env` file is used):
+
+```php
+$host = 'localhost';
+$username = 'root';
+$password = '';
+$database = 'meter_db';
+```
+
+> **Security Note:** Before any non-local deployment, update `db.php` to use a dedicated least-privilege MySQL user with a strong password.
+
+### 1. Place the Project in Your Web Root
+- **Windows (XAMPP):** Copy `meterapp` to `C:\xampp\htdocs\meterapp`.
+- **macOS (XAMPP):** Copy the folder into `/Applications/XAMPP/htdocs/meterapp` with readable permissions:
+  ```bash
+  cp -R /path/to/meterapp /Applications/XAMPP/htdocs/meterapp
+  chmod -R a+rX /Applications/XAMPP/htdocs/meterapp
+  ```
+  *(Avoid symlinking directly from `~/Desktop` on macOS, as Apache running as `daemon` cannot traverse Desktop privacy permissions and will return `403 Forbidden`.)*
+
+### 2. Start Apache & MySQL
+Open the XAMPP Control Panel (or `/Applications/XAMPP/manager-osx.app` on macOS) and start **Apache** and **MySQL**.
+
+### 3. Initialize the `meter_db` Database
+Choose **one** of the following options:
+
+- **Option A — Import the full phpMyAdmin dump (Recommended):**
+  1. Open `http://localhost/phpmyadmin/` and create a database named `meter_db` (`utf8mb4_unicode_ci`).
+  2. Import `sql/meter_db_export.sql`.
+
+- **Option B — Initialize from scratch via SQL scripts:**
+  Run the scripts in order (via phpMyAdmin SQL tab or CLI):
+  ```bash
+  mysql -u root < sql/init_schema.sql
+  mysql -u root meter_db < sql/meter_db_full_inserts.sql
+  mysql -u root meter_db < sql/category_tabs.sql
+  mysql -u root meter_db < sql/signature_images.sql
+  mysql -u root meter_db < sql/new_entry_support.sql
+  ```
+  *(Do not re-run these incremental scripts if you already imported `sql/meter_db_export.sql`.)*
+
+### 4. Create a Login User
+Ensure at least one user exists in `meter_db.users` (using a `password_hash()` bcrypt hash or plain text):
+
+```sql
+USE meter_db;
+INSERT INTO users (username, password) VALUES ('admin', 'your_password');
+```
+
+### 5. Run & Access the App
+Open `http://localhost/meterapp/login.php` in your browser.
+
+*(Alternative without Apache: once MySQL is running, run `php -S localhost:8000` inside the project directory and open `http://localhost:8000/login.php`.)*
+
+---
+
+## Usage Workflow
+
+1. **Sign In (`login.php`):** Enter your credentials from the `users` table to start a session and redirect to `index.php`.
+2. **Browse & Filter Reports (`index.php`):**
+   - Switch between the 5 category tabs at the top.
+   - Select **Year**, **Month**, **Service Number**, and **Service Name** to resolve an existing report and click **Open Official Meter Report** (opens `meter_database.php?service_id=<id>` in a new tab).
+3. **Create a New Report (`new_report.php`):**
+   - In the **New Commissioned** tab, either type an unregistered Service Number and Service Name and click **Continue** → **Create New Report**, or click **➕ Add New Report** at the bottom of the section.
+   - Enter the **CL**, **CTR**, **PTR**, and **MF** parameters, letter fields (`From`, `To`, `Lr No`, `Sub`, `Ref`), released/new meter readings, and closing `end_block`, then click **Save Report**.
+4. **View & Export Official PDF (`meter_database.php`):**
+   - Review the formatted official report or calculation sheet and click **Download Official PDF** to save/print via the browser's print dialog.
+5. **Backend Entry (`admin.php`):**
+   - Navigate to `http://localhost/meterapp/admin.php` to manually register services or insert/update raw `meter_records` rows across any category tab.
+6. **Sign Out (`logout.php`):** Click **Logout** in the top-right header bar of `index.php` to end your session.
+
+---
+
+## Data & Source Notes
+
+- **Original Scan Fidelity:** Spelling in stored source records (e.g., `"Enginner"`, `"INTERMITENT"`, `"Chennaip"`, `"Vadasiruvallur"` vs `"Vadasiruvalur"`) matches the original physical reports intentionally.
+- **Data Confidentiality:** Sample records in `sql/` contain real service numbers, company names, and meter readings. Do not publish real customer exports publicly without authorization; use dummy data for public demos.
