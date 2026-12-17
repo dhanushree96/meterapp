@@ -38,13 +38,30 @@ $legends = [
     ['Export Kvarh Lag &nbsp; Q3', 'kvarh_exp_lag', 0], ['Export Kvarh Lead &nbsp; Q2', 'kvarh_exp_lead', 0], ['Kvah Export', 'kvah_exp', 0],
 ];
 
-// Parts the professor asked to keep exactly as in the Natesan report (not editable)
-$FIXED = [
-    'released_make' => 'L&T (Party)', 'released_serial' => '22000079', 'released_class' => '0.2s, DLMS',
-    'released_ctr' => '-/5A', 'released_ptr' => '-/110V/√3', 'nature_of_defect' => 'INTERMITENT METER DISPLAY.',
-    'meter_make' => 'Schneider (Party)', 'main_meter_sno' => '26003644', 'meter_class' => '0.2s', 'meter_type' => 'DLMS',
-    'meter_wiring' => 'CTR : -/5A, PTR : -/110V/√3', 'nabl_lab' => 'Sine waves', 'nabl_test_date' => '06.06.2026',
-    'met_set_make' => 'ASCOTT (Party)', 'met_set_sno' => '115257', 'met_set_ctr' => '15/5A', 'met_set_ptr' => '11000/110V', 'met_set_mf' => '300',
+// Field definitions for meter/metering-set specifications (max length matches DB column sizes)
+$SPEC_FIELDS = [
+    'cl'               => ['CL', 50],
+    'ctr'              => ['CTR', 50],
+    'ptr'              => ['PTR', 50],
+    'mf'               => ['MF', 50],
+    'released_make'    => ['Defective Meter Make', 100],
+    'released_serial'  => ['Defective Meter SL.No.', 100],
+    'released_class'   => ['Defective Meter Accuracy Class', 100],
+    'released_ctr'     => ['Defective Meter CTR', 50],
+    'released_ptr'     => ['Defective Meter PTR', 50],
+    'nature_of_defect' => ['Nature of defect', 255],
+    'meter_make'       => ['Meter Provided Make', 100],
+    'main_meter_sno'   => ['Meter Provided SL.No.', 100],
+    'meter_class'      => ['Meter Provided Accuracy Class', 50],
+    'meter_type'       => ['Meter Provided Type', 100],
+    'meter_wiring'     => ['Meter Provided Wiring', 150],
+    'nabl_lab'         => ['NABL LAB', 100],
+    'nabl_test_date'   => ['Tested on', 20],
+    'met_set_make'     => ['Metering Set Make', 100],
+    'met_set_sno'      => ['Metering Set SL.No.', 100],
+    'met_set_ctr'      => ['Metering Set CTR', 50],
+    'met_set_ptr'      => ['Metering Set PTR', 50],
+    'met_set_mf'       => ['Metering Set MF', 50],
 ];
 
 $default_from = "Assistant Executive Enginner,\nRenewable Energy Zone-III,\nNCES/Tirunelveli-11.";
@@ -65,6 +82,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     ];
     foreach ($required as $k => $label) {
         if (val($k) === '') $errors[] = $label . ' is required.';
+    }
+    foreach ($SPEC_FIELDS as $k => $meta) {
+        $v = val($k);
+        if ($v !== '' && mb_strlen($v, 'UTF-8') > $meta[1]) {
+            $errors[] = $meta[0] . ' must not exceed ' . $meta[1] . ' characters.';
+        }
     }
     foreach ($legends as $l) {
         foreach (['r_', 'n_'] as $pfx) {
@@ -91,15 +114,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'service_number' => $service_number, 'service_name' => $service_name, 'month' => $month, 'year' => $year,
             ]);
 
-            $mr = array_merge([
+            $mr = [
                 'service_id' => $sid, 'month' => $month, 'year' => $year,
                 'report_type' => 'NEW_ENTRY', 'category' => 'new_commission',
                 'reading_date' => date('Y-m-d'),
                 'lr_no' => val('lr_no'), 'from_block' => val('from_block'), 'to_address' => val('to_address'),
                 'subject_text' => val('subject_text'), 'ref_text' => val('ref_text'),
                 'body_text' => val('body_text'), 'end_block' => val('end_block'),
-                'cl' => val('cl'), 'ctr' => val('ctr'), 'ptr' => val('ptr'), 'mf' => val('mf'),
-            ], $FIXED);
+            ];
+            foreach ($SPEC_FIELDS as $k => $meta) {
+                $v = val($k);
+                $mr[$k] = ($v === '') ? null : $v;
+            }
 
             $rel = ['service_id' => $sid];
             foreach ($legends as $l) {
@@ -113,7 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             insert_row($conn, 'released_meter_readings', $rel);
             $conn->commit();
 
-            header("Location: meter_database.php?service_id=" . (int)$sid);
+            header("Location: meter_database.php?service_id=" . (int)$sid . "&download_excel=1");
             exit();
         } catch (Throwable $ex) {
             $conn->rollback();
@@ -196,20 +222,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
 
         <div class="fixed">
-            <span class="tag">FIXED (same as the Natesan report, not editable)</span>
+            <span class="tag">FIXED</span>
             <div class="grid2" style="margin-top:6px;">
-                <div><strong>DETAILS OF DEFECTIVE METER:</strong><br>
-                    Make: <?php echo e($FIXED['released_make']); ?><br>SL.No.: <?php echo e($FIXED['released_serial']); ?><br>
-                    Accuracy Class: <?php echo e($FIXED['released_class']); ?><br>CTR : <?php echo e($FIXED['released_ctr']); ?><br>
-                    PTR : <?php echo e($FIXED['released_ptr']); ?><br>Nature of defect: <strong><?php echo e($FIXED['nature_of_defect']); ?></strong></div>
-                <div><strong>DETAILS OF METER PROVIDED :</strong><br>
-                    Make: <?php echo e($FIXED['meter_make']); ?><br>SL.No.: <?php echo e($FIXED['main_meter_sno']); ?><br>
-                    Accuracy Class : <?php echo e($FIXED['meter_class'] . ', ' . $FIXED['meter_type']); ?><br><?php echo e($FIXED['meter_wiring']); ?><br>
-                    NABL LAB: <?php echo e($FIXED['nabl_lab']); ?><br>Tested on <?php echo e($FIXED['nabl_test_date']); ?>.</div>
+                <div>
+                    <strong>DETAILS OF DEFECTIVE METER:</strong>
+                    <label>Make</label><input type="text" name="released_make" value="<?php echo e(val('released_make')); ?>">
+                    <label>SL.No.</label><input type="text" name="released_serial" value="<?php echo e(val('released_serial')); ?>">
+                    <label>Accuracy Class</label><input type="text" name="released_class" value="<?php echo e(val('released_class')); ?>">
+                    <label>CTR</label><input type="text" name="released_ctr" value="<?php echo e(val('released_ctr')); ?>">
+                    <label>PTR</label><input type="text" name="released_ptr" value="<?php echo e(val('released_ptr')); ?>">
+                    <label>Nature of defect</label><input type="text" name="nature_of_defect" value="<?php echo e(val('nature_of_defect')); ?>">
+                </div>
+                <div>
+                    <strong>DETAILS OF METER PROVIDED :</strong>
+                    <label>Make</label><input type="text" name="meter_make" value="<?php echo e(val('meter_make')); ?>">
+                    <label>SL.No.</label><input type="text" name="main_meter_sno" value="<?php echo e(val('main_meter_sno')); ?>">
+                    <div class="grid2">
+                        <div><label>Accuracy Class</label><input type="text" name="meter_class" value="<?php echo e(val('meter_class')); ?>"></div>
+                        <div><label>Type</label><input type="text" name="meter_type" value="<?php echo e(val('meter_type')); ?>"></div>
+                    </div>
+                    <label>Wiring</label><input type="text" name="meter_wiring" value="<?php echo e(val('meter_wiring')); ?>">
+                    <label>NABL LAB</label><input type="text" name="nabl_lab" value="<?php echo e(val('nabl_lab')); ?>">
+                    <label>Tested on</label><input type="text" name="nabl_test_date" value="<?php echo e(val('nabl_test_date')); ?>">
+                </div>
             </div>
-            <div style="margin-top:8px;"><strong>DETAILS OF EXISTING METERING SET</strong><br>
-                MAKE: <?php echo e($FIXED['met_set_make']); ?>, SL.No. : <?php echo e($FIXED['met_set_sno']); ?>,
-                CTR : <?php echo e($FIXED['met_set_ctr']); ?>, PTR : <?php echo e($FIXED['met_set_ptr']); ?>, MF : <?php echo e($FIXED['met_set_mf']); ?></div>
+            <div style="margin-top:12px;">
+                <strong>DETAILS OF EXISTING METERING SET</strong>
+                <div class="grid4" style="grid-template-columns: repeat(5, 1fr);">
+                    <div><label>MAKE</label><input type="text" name="met_set_make" value="<?php echo e(val('met_set_make')); ?>"></div>
+                    <div><label>SL.No.</label><input type="text" name="met_set_sno" value="<?php echo e(val('met_set_sno')); ?>"></div>
+                    <div><label>CTR</label><input type="text" name="met_set_ctr" value="<?php echo e(val('met_set_ctr')); ?>"></div>
+                    <div><label>PTR</label><input type="text" name="met_set_ptr" value="<?php echo e(val('met_set_ptr')); ?>"></div>
+                    <div><label>MF</label><input type="text" name="met_set_mf" value="<?php echo e(val('met_set_mf')); ?>"></div>
+                </div>
+            </div>
         </div>
 
         <label>Readings paragraph</label>

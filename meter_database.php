@@ -48,6 +48,250 @@ $released = fetch_one($conn, "SELECT * FROM released_meter_readings WHERE servic
 $paras = has($r['body_text'] ?? null) ? preg_split('/\R\s*\R/', trim($r['body_text'])) : [];
 $reading_date = dmy($r['reading_date'] ?? null);
 
+/* ---------- XLSX Excel export ---------- */
+function xlsx_col_name($idx) {
+    $name = '';
+    while ($idx > 0) {
+        $idx--;
+        $name = chr(65 + ($idx % 26)) . $name;
+        $idx = intdiv($idx, 26);
+    }
+    return $name;
+}
+function xlsx_xml_escape($v) {
+    $clean = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', (string)$v);
+    return htmlspecialchars($clean, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+}
+function xlsx_num($v, $d = 2) {
+    return ($v === null || $v === '') ? '—' : (float)number_format((float)$v, $d, '.', '');
+}
+function output_xlsx($filename, $rows) {
+    $sheetRows = '';
+    foreach ($rows as $rIdx => $row) {
+        $rowNum = $rIdx + 1;
+        $cells = $row['cells'];
+        $styles = $row['styles'] ?? [];
+        $sheetRows .= '<row r="' . $rowNum . '">';
+        foreach ($cells as $cIdx => $val) {
+            $ref = xlsx_col_name($cIdx + 1) . $rowNum;
+            $s = isset($styles[$cIdx]) ? ' s="' . (int)$styles[$cIdx] . '"' : '';
+            if (is_int($val) || is_float($val)) {
+                $sheetRows .= '<c r="' . $ref . '"' . $s . '><v>' . $val . '</v></c>';
+            } else {
+                $sheetRows .= '<c r="' . $ref . '" t="inlineStr"' . $s . '><is><t xml:space="preserve">' . xlsx_xml_escape($val) . '</t></is></c>';
+            }
+        }
+        $sheetRows .= '</row>';
+    }
+
+    $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        . '<Default Extension="xml" ContentType="application/xml"/>'
+        . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        . '</Types>';
+
+    $rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        . '</Relationships>';
+
+    $wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        . '<sheets><sheet name="Meter Report" sheetId="1" r:id="rId1"/></sheets>'
+        . '</workbook>';
+
+    $wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        . '</Relationships>';
+
+    // Style indexes: 0=default wrap, 1=bold title/section, 2=table header (bold + gray fill + border), 3=bordered text, 4=bordered number
+    $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<fonts count="2">'
+        . '<font><sz val="11"/><name val="Calibri"/></font>'
+        . '<font><b/><sz val="11"/><name val="Calibri"/></font>'
+        . '</fonts>'
+        . '<fills count="3">'
+        . '<fill><patternFill patternType="none"/></fill>'
+        . '<fill><patternFill patternType="gray125"/></fill>'
+        . '<fill><patternFill patternType="solid"><fgColor rgb="FFEAEAEA"/><bgColor indexed="64"/></patternFill></fill>'
+        . '</fills>'
+        . '<borders count="2">'
+        . '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        . '<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border>'
+        . '</borders>'
+        . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        . '<cellXfs count="5">'
+        . '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment wrapText="1" vertical="top"/></xf>'
+        . '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>'
+        . '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment wrapText="1" vertical="center" horizontal="center"/></xf>'
+        . '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>'
+        . '<xf numFmtId="2" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"><alignment vertical="top" horizontal="right"/></xf>'
+        . '</cellXfs>'
+        . '</styleSheet>';
+
+    $sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<cols>'
+        . '<col min="1" max="1" width="36" customWidth="1"/>'
+        . '<col min="2" max="2" width="34" customWidth="1"/>'
+        . '<col min="3" max="3" width="34" customWidth="1"/>'
+        . '<col min="4" max="6" width="20" customWidth="1"/>'
+        . '</cols>'
+        . '<sheetData>' . $sheetRows . '</sheetData>'
+        . '</worksheet>';
+
+    $tmp = tempnam(sys_get_temp_dir(), 'meter_xlsx_');
+    $zip = new ZipArchive();
+    if ($zip->open($tmp, ZipArchive::OVERWRITE) !== true) {
+        die('Could not create Excel file.');
+    }
+    $zip->addFromString('[Content_Types].xml', $contentTypes);
+    $zip->addFromString('_rels/.rels', $rels);
+    $zip->addFromString('xl/workbook.xml', $wb);
+    $zip->addFromString('xl/_rels/workbook.xml.rels', $wbRels);
+    $zip->addFromString('xl/styles.xml', $styles);
+    $zip->addFromString('xl/worksheets/sheet1.xml', $sheet);
+    $zip->close();
+
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . filesize($tmp));
+    header('Cache-Control: max-age=0');
+    readfile($tmp);
+    @unlink($tmp);
+    exit();
+}
+
+if (($_GET['export'] ?? '') === 'xlsx') {
+    $rows = [];
+    $add = function ($cells, $styles = []) use (&$rows) {
+        $rows[] = ['cells' => $cells, 'styles' => $styles];
+    };
+    $nat = [
+        ['Kwh Import', 'kwh_imp'], ['Rate A Kwh Import', 'rate_a_imp'], ['Rate B Kwh Import', 'rate_b_imp'],
+        ['Rate C Kwh Import', 'rate_c_imp'], ['Rate D Kwh Import', 'rate_d_imp'], ['Rate E Kwh Import', 'rate_e_imp'],
+        ['Import Kvarh Lag Q1', 'kvarh_imp_lag'], ['Import Kvarh Lead Q4', 'kvarh_imp_lead'], ['Kvah Import', 'kvah_imp'],
+        ['Kwh Export', 'kwh_exp'], ['Rate A Kwh Export', 'rate_a_exp'], ['Rate B Kwh Export', 'rate_b_exp'],
+        ['Rate C Kwh Export', 'rate_c_exp'], ['Rate D Kwh Export', 'rate_d_exp'], ['Rate E Kwh Export', 'rate_e_exp'],
+        ['Export Kvarh Lag Q3', 'kvarh_exp_lag'], ['Export Kvarh Lead Q2', 'kvarh_exp_lead'], ['Kvah Export', 'kvah_exp'],
+    ];
+
+    if ($type === 'METER_CHANGE_CALC') {
+        $add([$service['service_name'] ?? ''], [1]);
+        $add(['WF HTSC NO', $service['service_number'] ?? '', 'MF', $r['mf'] ?? ''], [1, 3, 1, 3]);
+        $add(['Released Meter', ($r['released_make'] ?? '') . ' SL No: ' . ($r['released_serial'] ?? ''), 'Provided Main Meter', ($r['meter_make'] ?? '') . ' SL No: ' . ($r['main_meter_sno'] ?? '')], [1, 3, 1, 3]);
+        $calc = [];
+        foreach (fetch_all($conn, "SELECT * FROM meter_change_calcs WHERE service_id = ? ORDER BY id", $service_id) as $c) {
+            $calc[$c['meter_role']][$c['line_type']] = $c;
+        }
+        $cols = ['imp_c1','imp_c2','imp_c3','imp_c4','imp_c5','exp_c1','exp_c2','exp_c3','exp_c4','exp_c5','kvah_imp','kvah_exp','rkvah_imp','rkvah_exp'];
+        foreach (['RELEASED' => 'RELEASED METER READING', 'PROVIDED' => 'PROVIDED METER READING'] as $role => $title) {
+            $add([]);
+            $add([$title], [1]);
+            $add(['Line', 'IMP C1', 'IMP C2', 'IMP C3', 'IMP C4', 'IMP C5', 'EXP C1', 'EXP C2', 'EXP C3', 'EXP C4', 'EXP C5', 'KVAH IMP', 'KVAH EXP', 'RKVAH IMP', 'RKVAH EXP'], array_fill(0, 15, 2));
+            foreach (['Initial', 'Final', 'Diff.', 'Total Units'] as $lt) {
+                if (!isset($calc[$role][$lt])) continue;
+                $row = $calc[$role][$lt];
+                $d = ($lt === 'Total Units') ? 0 : 2;
+                $vals = [$lt . (in_array($lt, ['Initial', 'Final']) ? ' ' . dmy($row['reading_date']) : '')];
+                $st = [3];
+                foreach ($cols as $k) {
+                    $v = xlsx_num($row[$k], $d);
+                    $vals[] = $v;
+                    $st[] = is_string($v) ? 3 : 4;
+                }
+                $add($vals, $st);
+            }
+        }
+    } else {
+        $add(['TAMILNADU GREEN ENERGY CORPORATION LTD'], [1]);
+        $add(['Service Number', $service['service_number'] ?? '', 'Service Name', $service['service_name'] ?? ''], [1, 3, 1, 3]);
+        $add(['Month', $service['month'] ?? '', 'Year', $service['year'] ?? ''], [1, 3, 1, 3]);
+        if ($reading_date !== '') {
+            $add(['Reading Date', $reading_date], [1, 3]);
+        }
+        $add([]);
+        $add(['From', $r['from_block'] ?? ''], [1, 3]);
+        $add(['To', $r['to_address'] ?? ''], [1, 3]);
+        $add(['Lr No', $r['lr_no'] ?? ''], [1, 3]);
+        if (has($r['letter_date'] ?? null)) {
+            $add(['Dated', $r['letter_date']], [1, 3]);
+        }
+        $add(['Sub', $r['subject_text'] ?? ''], [1, 3]);
+        $add(['Ref', $r['ref_text'] ?? ''], [1, 3]);
+        $add([]);
+        $add(['CL', $r['cl'] ?? '', 'CTR', $r['ctr'] ?? ''], [1, 3, 1, 3]);
+        $add(['PTR', $r['ptr'] ?? '', 'MF', $r['mf'] ?? ''], [1, 3, 1, 3]);
+        $add([]);
+
+        if (in_array($type, ['DEFECTIVE_METER_REPLACEMENT', 'NEW_ENTRY'], true)) {
+            $add(['DETAILS OF DEFECTIVE METER', '', 'DETAILS OF METER PROVIDED'], [2, 2, 2]);
+            $add(['Make', $r['released_make'] ?? '', 'Make: ' . ($r['meter_make'] ?? '')], [1, 3, 3]);
+            $add(['SL.No.', $r['released_serial'] ?? '', 'SL.No.: ' . ($r['main_meter_sno'] ?? '')], [1, 3, 3]);
+            $add(['Accuracy Class', $r['released_class'] ?? '', 'Accuracy Class: ' . ($r['meter_class'] ?? '')], [1, 3, 3]);
+            $add(['CTR', $r['released_ctr'] ?? '', 'Type: ' . ($r['meter_type'] ?? '')], [1, 3, 3]);
+            $add(['PTR', $r['released_ptr'] ?? '', 'Wiring: ' . ($r['meter_wiring'] ?? '')], [1, 3, 3]);
+            $add(['Nature of defect', $r['nature_of_defect'] ?? '', 'NABL LAB: ' . ($r['nabl_lab'] ?? '')], [1, 3, 3]);
+            $add(['', '', 'Tested on: ' . ($r['nabl_test_date'] ?? '')], [3, 3, 3]);
+            $add([]);
+            $add(['DETAILS OF EXISTING METERING SET'], [2, 2]);
+            $add(['MAKE', $r['met_set_make'] ?? ''], [1, 3]);
+            $add(['SL.No.', $r['met_set_sno'] ?? ''], [1, 3]);
+            $add(['CTR', $r['met_set_ctr'] ?? ''], [1, 3]);
+            $add(['PTR', $r['met_set_ptr'] ?? ''], [1, 3]);
+            $add(['MF', $r['met_set_mf'] ?? ''], [1, 3]);
+            $add([]);
+            $add(['Readings Paragraph', $r['body_text'] ?? ''], [1, 3]);
+            $add([]);
+            $add(['Description', 'Final download readings of Released Defective meter', 'Initial readings of New meter provided'], [2, 2, 2]);
+            foreach ($nat as $n) {
+                $relVal = xlsx_num($released[$n[1]] ?? null);
+                $newVal = xlsx_num($r[$n[1] . '_main'] ?? null);
+                $add([$n[0], $relVal, $newVal], [3, is_string($relVal) ? 3 : 4, is_string($newVal) ? 3 : 4]);
+            }
+            $add([]);
+            if ($type === 'NEW_ENTRY') {
+                $add(['Ending', $r['end_block'] ?? ''], [1, 3]);
+            } else {
+                $add(['Footer Note', $r['footer_note'] ?? ''], [1, 3]);
+                $add(['Copy To', $r['copy_to'] ?? ''], [1, 3]);
+            }
+        } else {
+            $add(['Meter Details at Solar Power Plant End'], [1]);
+            $add(['Metering Set Make', $r['met_set_make'] ?? '', 'Main Meter SL.No', $r['main_meter_sno'] ?? '', 'Check Meter SL.No', $r['check_meter_sno'] ?? ''], [1, 3, 1, 3, 1, 3]);
+            $add(['Description (Import)', 'Main', 'Check', 'Description (Export)', 'Main', 'Check'], [2, 2, 2, 2, 2, 2]);
+            $gridRows = [
+                ['kWh Import', 'kwh_imp', 'kWh Export', 'kwh_exp'],
+                ['Rate A kWh Import', 'rate_a_imp', 'Rate A kWh Export', 'rate_a_exp'],
+                ['Rate B kWh Import', 'rate_b_imp', 'Rate B kWh Export', 'rate_b_exp'],
+                ['Rate C kWh Import', 'rate_c_imp', 'Rate C kWh Export', 'rate_c_exp'],
+                ['Rate D kWh Import', 'rate_d_imp', 'Rate D kWh Export', 'rate_d_exp'],
+                ['Rate E kWh Import', 'rate_e_imp', 'Rate E kWh Export', 'rate_e_exp'],
+                ['kVArh Import (Lag)', 'kvarh_imp_lag', 'kVArh Export (Lag)', 'kvarh_exp_lag'],
+                ['kVArh Import (Lead)', 'kvarh_imp_lead', 'kVArh Export (Lead)', 'kvarh_exp_lead'],
+                ['kVAh Import', 'kvah_imp', 'kVAh Export', 'kvah_exp'],
+            ];
+            foreach ($gridRows as $x) {
+                $im = xlsx_num($r[$x[1] . '_main'] ?? null);
+                $ic = xlsx_num($r[$x[1] . '_chk'] ?? null);
+                $em = xlsx_num($r[$x[3] . '_main'] ?? null);
+                $ec = xlsx_num($r[$x[3] . '_chk'] ?? null);
+                $add([$x[0], $im, $ic, $x[2], $em, $ec], [3, is_string($im)?3:4, is_string($ic)?3:4, 3, is_string($em)?3:4, is_string($ec)?3:4]);
+            }
+        }
+    }
+
+    $safeSvc = preg_replace('/[^A-Za-z0-9_-]+/', '_', (string)($service['service_number'] ?? 'report'));
+    $safeSvc = trim($safeSvc, '_') ?: 'report';
+    output_xlsx('Meter_Report_' . $safeSvc . '.xlsx', $rows);
+}
+
 /* ---------- reusable renderers ---------- */
 function top_params($cl, $ctr, $ptr, $mf) {
     echo '<div class="top-params"><span>CL: ' . e($cl) . '</span><span>CTR: ' . e($ctr) . '</span><span>PTR: ' . e($ptr) . '</span><span>MF: ' . e($mf) . '</span></div>';
@@ -136,16 +380,22 @@ function letter_head($r) {
         .sign-title { font-weight: bold; border-top: 1px solid #000; padding-top: 4px; }
         .copy-to { font-size: 11.5px; margin-top: 15px; border-top: 1px solid #ccc; padding-top: 8px; }
         .period { font-size: 12px; margin: -8px 0 14px 0; font-weight: bold; }
+        .btn-back { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; background: #f8f9fa; color: #333; border: 1px solid #ccc; border-radius: 4px; font-family: Arial, sans-serif; font-size: 13px; font-weight: bold; text-decoration: none; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+        .btn-back:hover { background: #e9ecef; border-color: #999; color: #000; }
+        .top-nav { margin-bottom: 14px; }
         .btn-pdf { display: block; width: 200px; margin: 25px auto 5px auto; padding: 10px; background: #007bff; color: white; text-align: center; border: none; border-radius: 4px; font-family: Arial, sans-serif; font-size: 14px; font-weight: bold; cursor: pointer; }
         @media print {
             body { background: #fff; margin: 0; }
             .container { border: none; box-shadow: none; padding: 10px 20px; width: 100%; max-width: 100%; }
-            .btn-pdf { display: none; }
+            .top-nav, .btn-pdf { display: none; }
         }
     </style>
 </head>
 <body>
 <div class="container">
+    <div class="top-nav">
+        <a class="btn-back" href="<?php echo e('index.php' . (has($r['category'] ?? null) ? '?tab=' . urlencode($r['category']) : '')); ?>" onclick="if (window.history.length > 1) { window.history.back(); return false; }">&larr; Back</a>
+    </div>
 
 <?php if ($type === 'METER_CHANGE_CALC'): ?>
 <?php
@@ -236,7 +486,7 @@ function letter_head($r) {
                 <strong>DETAILS OF METER PROVIDED :</strong><br>
                 Make: <?php echo e($r['meter_make']); ?><br>
                 SL.No.: <?php echo e($r['main_meter_sno']); ?><br>
-                Accuracy Class : <?php echo e($r['meter_class'] . ', ' . $r['meter_type']); ?><br>
+                Accuracy Class : <?php echo e(implode(', ', array_filter([$r['meter_class'] ?? '', $r['meter_type'] ?? ''], 'has'))); ?><br>
                 <?php echo e($r['meter_wiring']); ?><br>
                 NABL LAB: <?php echo e($r['nabl_lab']); ?><br>
                 Tested on <?php echo e($r['nabl_test_date']); ?>.
@@ -386,5 +636,15 @@ function letter_head($r) {
 
     <button class="btn-pdf" onclick="window.print()">Download Official PDF</button>
 </div>
+<?php if (isset($_GET['download_excel'])): ?>
+<script>
+window.addEventListener('DOMContentLoaded', function () {
+    if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', 'meter_database.php?service_id=<?php echo (int)$service_id; ?>');
+    }
+    window.location.href = 'meter_database.php?service_id=<?php echo (int)$service_id; ?>&export=xlsx';
+});
+</script>
+<?php endif; ?>
 </body>
 </html>
